@@ -28,6 +28,16 @@
     </div>
     <span class="season-decor" id="seasonDecor" aria-hidden="true"></span>
   </div>
+  <nav class="tabs" aria-label="Pages">
+    <a href="#" class="px-btn" data-page="home" aria-label="Home">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 10 10" shape-rendering="crispEdges"><path fill="currentColor" d="M4 0h2v1h1v1h1v1h1v1h1v1h-1v5h-3v-3h-2v3h-3v-5h-1v-1h1v-1h1v-1h1v-1h1z"></path></svg>
+      <span class="tab-label">HOME</span>
+    </a>
+    <a href="#devices" class="px-btn" data-page="devices" aria-label="All devices">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 10 10" shape-rendering="crispEdges"><path fill="currentColor" d="M0 0h4v4h-4zM6 0h4v4h-4zM0 6h4v4h-4zM6 6h4v4h-4z"></path></svg>
+      <span class="tab-label">DEVICES</span>
+    </a>
+  </nav>
   <div class="stats">
     <div class="stat"><span class="stat-label">SENSORS</span><span class="stat-value green"><span id="sensorCount">–</span> <span class="px-blink">&#9632;</span></span></div>
     <div class="stat"><span class="stat-label">LIGHTS ON</span><span class="stat-value yellow" id="lightCount">–</span></div>
@@ -68,6 +78,22 @@
     </div>
     <div class="lights-grid" id="lights"></div>
   </section>
+</main>
+
+<main class="devices" id="devicesPage" hidden>
+  <div class="section-head spread">
+    <div class="section-head">
+      <svg aria-hidden="true" width="24" height="24" viewBox="0 0 8 8" shape-rendering="crispEdges"><path fill="#73eff7" d="M1 0h6v1h1v6h-1v1h-6v-1h-1v-6h1z"></path><path fill="#1a1c2c" d="M2 2h1v1h-1zM5 2h1v1h-1zM2 5h4v1h-4z"></path></svg>
+      <h2 id="devices-h">ALL DEVICES</h2>
+      <span class="muted" id="devicesSub"></span>
+    </div>
+    <div class="dev-tools">
+      <input type="search" id="devSearch" class="px-input" placeholder="SEARCH NAME, ID OR ROOM" aria-label="Search entities" autocomplete="off">
+      <label class="px-check"><input type="checkbox" id="devHideOffline"> HIDE OFFLINE</label>
+    </div>
+  </div>
+  <div class="chips" id="devChips" role="group" aria-label="Filter by type"></div>
+  <div id="devList" class="dev-list"></div>
 </main>
 
 <footer class="foot">

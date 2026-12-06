@@ -14,6 +14,10 @@ Requires Node 21.7+.
 
 To view it from a tablet or phone on your network, set `HOST=0.0.0.0` in `.env`. Anyone who can reach the port can toggle your lights.
 
+## All devices page
+
+The **DEVICES** button in the header (or `/#devices`) lists every entity your token can see, grouped by type with switches and sensors first. It shows each entity's room, ID and live value, and you can search by name, ID or room, filter by type, or hide offline entities. Switches, lights, `input_boolean` helpers and fans get a toggle; everything else is read-only. On tablets the button is a grid icon to keep the header on one row.
+
 ## Choosing entities
 
 With no `config.json`, everything is auto-discovered:

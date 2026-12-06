@@ -15,7 +15,7 @@ const upper = (s) => String(s ?? '').toUpperCase();
 let config = {};
 let states = new Map();
 let co2History = new Map();
-let lightAreas = new Map();
+let areas = new Map(); // entity → HA area name
 let lightKey = '';
 const pending = new Set();
 const actionStatus = new Map(); // entity → 'running' | 'done' | 'error'
@@ -71,21 +71,21 @@ function lightEntries() {
   if (Array.isArray(config.lights)) return config.lights;
   return discoverable()
     .filter((s) => s.entity_id.startsWith('light.'))
-    .map((s) => ({ entity: s.entity_id, name: friendly(s.entity_id), room: lightAreas.get(s.entity_id) || '' }))
+    .map((s) => ({ entity: s.entity_id, name: friendly(s.entity_id), room: areas.get(s.entity_id) || '' }))
     .sort((a, b) => (a.room || '~').localeCompare(b.room || '~') || a.name.localeCompare(b.name));
 }
 
-async function loadLightAreas() {
-  const ids = [...states.keys()].filter((id) => id.startsWith('light.'));
+async function loadAreas() {
+  const ids = [...states.keys()];
   if (!ids.length) return;
   try {
-    // HA's template endpoint resolves each light's area name in one call.
+    // HA's template endpoint resolves every entity's area name in one call.
     const out = await api('/api/template', {
       method: 'POST',
       body: JSON.stringify({ template: `{{ ${JSON.stringify(ids)} | map('area_name') | list | tojson }}` }),
     });
     const names = typeof out === 'string' ? JSON.parse(out) : out;
-    ids.forEach((id, i) => names[i] && lightAreas.set(id, names[i]));
+    ids.forEach((id, i) => names[i] && areas.set(id, names[i]));
   } catch { /* rooms are optional */ }
 }
 
@@ -279,6 +279,7 @@ function render(error) {
   renderCo2();
   renderLights();
   renderHud(error);
+  if (currentPage() === 'devices') renderDevices();
 }
 
 // ---------- Data loading ----------
@@ -333,13 +334,14 @@ async function refreshHistory() {
 
 // ---------- Controls ----------
 
-async function toggleLight(id) {
+async function toggleEntity(id) {
   const s = states.get(id);
   if (!s) return;
   // Optimistic flip so the tile responds instantly.
   states.set(id, { ...s, state: s.state === 'on' ? 'off' : 'on' });
   pending.add(id);
   renderLights();
+  renderDevices();
   try {
     await callService(domainOf(id), 'toggle', id);
   } catch (err) {
@@ -385,10 +387,160 @@ $('lights').addEventListener('click', (ev) => {
   const btn = ev.target.closest('button.light');
   if (!btn) return;
   if (btn.classList.contains('action')) runAction(btn.dataset.entity);
-  else toggleLight(btn.dataset.entity);
+  else toggleEntity(btn.dataset.entity);
 });
 $('allOn').addEventListener('click', () => setAll(true));
 $('allOff').addEventListener('click', () => setAll(false));
+
+// ---------- Devices page: every entity Home Assistant exposes ----------
+
+const TOGGLEABLE = new Set(['switch', 'light', 'input_boolean', 'fan']);
+// Switches and sensors first, then everything else alphabetically.
+const DOMAIN_ORDER = ['switch', 'light', 'input_boolean', 'fan', 'sensor', 'binary_sensor'];
+const domainRank = (d) => (DOMAIN_ORDER.includes(d) ? DOMAIN_ORDER.indexOf(d) : DOMAIN_ORDER.length);
+const domainLabel = (d) => upper(d.replace(/_/g, ' '));
+
+// Binary sensors read better as what they detect than as ON/OFF.
+const BINARY_LABELS = {
+  door: ['OPEN', 'CLOSED'], window: ['OPEN', 'CLOSED'], opening: ['OPEN', 'CLOSED'], garage_door: ['OPEN', 'CLOSED'],
+  motion: ['MOTION', 'CLEAR'], occupancy: ['OCCUPIED', 'CLEAR'], presence: ['HOME', 'AWAY'],
+  moisture: ['WET', 'DRY'], smoke: ['SMOKE', 'CLEAR'], gas: ['GAS', 'CLEAR'], problem: ['PROBLEM', 'OK'],
+  connectivity: ['ONLINE', 'OFFLINE'], plug: ['PLUGGED', 'UNPLUGGED'], battery: ['LOW', 'OK'], lock: ['UNLOCKED', 'LOCKED'],
+};
+
+let devFilter = { q: '', domain: 'all', hideOffline: false };
+let devKey = '';
+let chipKey = '';
+
+function deviceValue(s) {
+  const d = domainOf(s.entity_id);
+  const a = s.attributes || {};
+  if (OFFLINE.has(s.state)) return { text: 'N/A', cls: 'off' };
+  if (s.state === 'on' || s.state === 'off') {
+    const on = s.state === 'on';
+    const labels = d === 'binary_sensor' && BINARY_LABELS[a.device_class];
+    return { text: labels ? labels[on ? 0 : 1] : upper(s.state), cls: on ? 'on' : 'off' };
+  }
+  if (a.device_class === 'timestamp') {
+    const t = new Date(s.state);
+    if (!isNaN(t)) return { text: t.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }), cls: '' };
+  }
+  if (/^-?\d+(\.\d+)?$/.test(s.state)) {
+    const n = Number(parseFloat(s.state).toFixed(2));
+    return { text: `${n}${a.unit_of_measurement ? ' ' + a.unit_of_measurement : ''}`, cls: 'num' };
+  }
+  return { text: upper(s.state.replace(/_/g, ' ')).slice(0, 40), cls: '' };
+}
+
+function deviceMatches(s) {
+  if (devFilter.hideOffline && OFFLINE.has(s.state)) return false;
+  const q = devFilter.q.trim().toLowerCase();
+  if (!q) return true;
+  return [s.entity_id, friendly(s.entity_id), areas.get(s.entity_id) || '']
+    .some((v) => v.toLowerCase().includes(q));
+}
+
+function renderDevices() {
+  if (currentPage() !== 'devices') return;
+  const all = [...states.values()].filter(deviceMatches);
+  const counts = new Map();
+  for (const s of all) counts.set(domainOf(s.entity_id), (counts.get(domainOf(s.entity_id)) || 0) + 1);
+  const domains = [...counts.keys()].sort((a, b) => domainRank(a) - domainRank(b) || a.localeCompare(b));
+  if (devFilter.domain !== 'all' && !counts.has(devFilter.domain) && !devFilter.q) devFilter.domain = 'all';
+
+  // Chips: rebuilt only when the set of domains or their counts change.
+  const ck = devFilter.domain + '|' + domains.map((d) => `${d}:${counts.get(d)}`).join(',');
+  if (ck !== chipKey) {
+    chipKey = ck;
+    const chip = (d, label, n) =>
+      `<button type="button" class="chip" data-domain="${esc(d)}" aria-pressed="${devFilter.domain === d}">${esc(label)} <b>${n}</b></button>`;
+    $('devChips').innerHTML = chip('all', 'ALL', all.length) + domains.map((d) => chip(d, domainLabel(d), counts.get(d))).join('');
+  }
+
+  const shown = all
+    .filter((s) => devFilter.domain === 'all' || domainOf(s.entity_id) === devFilter.domain)
+    .sort((a, b) => domainRank(domainOf(a.entity_id)) - domainRank(domainOf(b.entity_id))
+      || domainOf(a.entity_id).localeCompare(domainOf(b.entity_id))
+      || friendly(a.entity_id).localeCompare(friendly(b.entity_id)));
+  $('devicesSub').textContent = `${shown.length} OF ${states.size} ENTITIES`;
+
+  // Rebuild rows only when the visible set changes, so focus survives polling.
+  const key = shown.map((s) => s.entity_id).join('|') + '|' + areas.size;
+  if (key !== devKey) {
+    devKey = key;
+    const groups = new Map();
+    for (const s of shown) {
+      const d = domainOf(s.entity_id);
+      groups.set(d, [...(groups.get(d) || []), s]);
+    }
+    $('devList').innerHTML = shown.length ? [...groups].map(([d, list]) => `
+      <section class="dev-group">
+        <h3>${esc(domainLabel(d))} <span class="muted">${list.length}</span></h3>
+        <div class="dev-grid">${list.map((s) => {
+          const room = areas.get(s.entity_id);
+          return `
+          <div class="dev-row" data-entity="${esc(s.entity_id)}">
+            <div class="dev-name">
+              <span class="name">${esc(upper(friendly(s.entity_id)))}</span>
+              <span class="dev-id">${room ? `${esc(upper(room))} · ` : ''}${esc(s.entity_id)}</span>
+            </div>
+            ${TOGGLEABLE.has(d)
+              ? `<button type="button" class="dev-toggle" aria-label="Toggle ${esc(friendly(s.entity_id))}" aria-pressed="false"><span class="knob"></span><span class="dev-val"></span></button>`
+              : '<span class="dev-val"></span>'}
+          </div>`;
+        }).join('')}</div>
+      </section>`).join('') : '<p class="empty">NO ENTITIES MATCH</p>';
+  }
+
+  for (const row of $('devList').querySelectorAll('.dev-row')) {
+    const s = states.get(row.dataset.entity);
+    if (!s) continue;
+    const v = deviceValue(s);
+    const val = row.querySelector('.dev-val');
+    val.textContent = v.text;
+    val.className = `dev-val ${v.cls}`;
+    val.title = s.state;
+    const btn = row.querySelector('.dev-toggle');
+    if (btn) {
+      btn.classList.toggle('on', s.state === 'on');
+      btn.classList.toggle('pending', pending.has(s.entity_id));
+      btn.setAttribute('aria-pressed', String(s.state === 'on'));
+      btn.disabled = OFFLINE.has(s.state);
+    }
+  }
+}
+
+$('devList').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('.dev-toggle');
+  if (btn) toggleEntity(btn.closest('.dev-row').dataset.entity);
+});
+$('devChips').addEventListener('click', (ev) => {
+  const chip = ev.target.closest('.chip');
+  if (!chip) return;
+  devFilter.domain = chip.dataset.domain;
+  renderDevices();
+});
+$('devSearch').addEventListener('input', (ev) => { devFilter.q = ev.target.value; renderDevices(); });
+$('devHideOffline').addEventListener('change', (ev) => { devFilter.hideOffline = ev.target.checked; renderDevices(); });
+
+// ---------- Pages ----------
+
+const currentPage = () => (location.hash === '#devices' ? 'devices' : 'home');
+
+function showPage() {
+  const page = currentPage();
+  $('board').hidden = page !== 'home';
+  $('devicesPage').hidden = page !== 'devices';
+  for (const a of document.querySelectorAll('.tabs a')) {
+    const active = a.dataset.page === page;
+    a.classList.toggle('primary', active);
+    if (active) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  }
+  devKey = chipKey = '';
+  renderDevices();
+}
+addEventListener('hashchange', showPage);
 
 // ---------- Seasonal themes ----------
 
@@ -649,12 +801,11 @@ async function boot() {
   tickClock();
   setInterval(tickClock, 1000);
 
+  showPage();
   await refreshStates();
-  if (!Array.isArray(config.lights)) {
-    await loadLightAreas();
-    lightKey = '';
-    renderLights();
-  }
+  await loadAreas();
+  lightKey = devKey = '';
+  render(null);
   refreshHistory();
   setInterval(refreshStates, (config.refreshSeconds || 5) * 1000);
   setInterval(refreshHistory, (config.historyRefreshMinutes || 5) * 60e3);
